@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ginza Industires Ltd. - Team Task Delegator</title>
+    <!-- 1. Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 2. React and ReactDOM libraries -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <!-- 3. Babel to transpile JSX in the browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-gray-50">
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="root"></div>
+
+    <!-- 4. The entire React application code -->
+    <script type="text/babel" data-type="module">
+        const { useState, useEffect } = React;
+
+        // --- From constants.ts ---
+        const INITIAL_TEAM_MEMBERS = [
+          { id: 1, name: 'Tushar Padavi', role: 'Frontend Developer', email: 'tushpadavi1@gmail.com', avatarUrl: 'https://i.pravatar.cc/150?u=tushar' },
+          { id: 2, name: 'Vikarant Sonakar', role: 'Backend Developer', email: 'vikarant.s@example.com', avatarUrl: 'https://i.pravatar.cc/150?u=vikarant' },
+          { id: 3, name: 'Pravin Kadam', role: 'UI/UX Designer', email: 'pravin.k@example.com', avatarUrl: 'https://i.pravatar.cc/150?u=pravin' },
+          { id: 4, name: 'Vishal Jadhav', role: 'QA Engineer', email: 'vishal.j@example.com', avatarUrl: 'https://i.pravatar.cc/150?u=vishal' },
+        ];
+        const PROJECT_MANAGER = {
+            id: 0, name: 'Project Manager', role: 'Delegator', avatarUrl: 'https://i.pravatar.cc/150?u=pm'
+        };
+        
+        // --- From services/geminiService.ts ---
+        async function generateNotification(
+          taskTitle,
+          taskDescription,
+          assigneeName,
+          delegatorName,
+          apiKey
+        ) {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+
+          const prompt = `
+            You are an assistant for a project manager. Your task is to generate notification content for a new task that has been delegated.
+            Delegator: ${delegatorName}
+            Assignee: ${assigneeName}
+            Task Title: ${taskTitle}
+            Task Description: ${taskDescription}
+            Please generate a professional email and a concise WhatsApp message based on this information.
+            The tone should be encouraging and clear.
+          `;
+          
+          const schema = {
+            type: "OBJECT",
+            properties: {
+              emailSubject: { type: "STRING" },
+              emailBody: { type: "STRING" },
+              whatsappMessage: { type: "STRING" }
+            },
+            required: ["emailSubject", "emailBody", "whatsappMessage"]
+          };
+
+          const payload = {
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              response_mime_type: "application/json",
+              response_schema: schema
+            }
+          };
+
+          try {
+            const response = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(payload),
+            });
+
+            if (!response.ok) {
+                const errorBody = await response.json();
+                throw new Error(`API Error: ${errorBody.error?.message || response.statusText}`);
+            }
+
+            const data = await response.json();
+            const contentString = data.candidates[0].content.parts[0].text;
+            return JSON.parse(contentString);
+
+          } catch (error) {
+            console.error("Error calling Gemini API:", error);
+            throw error;
+          }
+        }
+
+        // --- From components/Notification.tsx ---
+        function Notification({ notification }) {
+          const [activeTab, setActiveTab] = useState('email');
+
+          const tabClass = (tab) => 
+            `px-4 py-2 text-sm font-medium rounded-t-lg transition-colors focus:outline-none ${
+              activeTab === tab 
+                ? 'bg-indigo-100 text-indigo-700 border-b-2 border-indigo-500' 
+                : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100'
+            }`;
+            
+          return (
+            <div>
+              <div className="border-b border-gray-200">
+                <nav className="-mb-px flex space-x-2" aria-label="Tabs">
+                  <button onClick={() => setActiveTab('email')} className={tabClass('email')}>Email</button>
+                  <button onClick={() => setActiveTab('whatsapp')} className={tabClass('whatsapp')}>WhatsApp</button>
+                </nav>
+              </div>
+              <div className="mt-4 p-4 bg-gray-50 rounded-b-lg rounded-r-lg">
+                {activeTab === 'email' && (
+                  <div className="space-y-2">
+                    <p className="font-semibold text-gray-800">Subject: <span className="font-normal text-gray-600">{notification.emailSubject}</span></p>
+                    <div className="whitespace-pre-wrap text-gray-600 border-t pt-2">{notification.emailBody}</div>
+                  </div>
+                )}
+                {activeTab === 'whatsapp' && (
+                  <div className="whitespace-pre-wrap text-gray-600">
+                    {notification.whatsappMessage}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        // --- From components/TaskCard.tsx ---
+        function TaskCard({ task }) {
+          const mailtoLink = task.notification ? 
+            `mailto:${task.assignee.email}?subject=${encodeURIComponent(task.notification.emailSubject)}&body=${encodeURIComponent(task.notification.emailBody)}` 
+            : '';
+
+          return (
+            <div className="bg-white p-6 rounded-lg shadow-md">
+              <div className="flex justify-between items-start">
+                <div>
+                  <h3 className="text-xl font-bold text-gray-900">{task.title}</h3>
+                  <p className="text-sm text-gray-500 mt-1">Assigned to: <span className="font-medium text-gray-700">{task.assignee.name}</span></p>
+                </div>
+                <img src={task.assignee.avatarUrl} alt={task.assignee.name} className="w-12 h-12 rounded-full" />
+              </div>
+              <p className="text-gray-700 mt-4">{task.description}</p>
+              
+              {task.notification && (
+                <div className="mt-6">
+                  <div className="flex justify-between items-center border-b pb-2 mb-4">
+                    <h4 className="text-lg font-semibold text-gray-800">Generated Notifications</h4>
+                    <a
+                      href={mailtoLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md shadow-sm text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 mr-2" viewBox="0 0 20 20" fill="currentColor">
+                        <path d="M2.003 5.884L10 9.882l7.997-3.998A2 2 0 0016 4H4a2 2 0 00-1.997 1.884z" />
+                        <path d="M18 8.118l-8 4-8-4V14a2 2 0 002 2h12a2 2 0 002-2V8.118z" />
+                      </svg>
+                      Send Email
+                    </a>
+                  </div>
+                  <Notification notification={task.notification} />
+                </div>
+              )}
+            </div>
+          );
+        }
+        
+        // --- From components/TaskList.tsx ---
+        function TaskList({ tasks }) {
+          if (tasks.length === 0) {
+            return (
+              <div className="bg-white p-6 rounded-lg shadow-md text-center">
+                <h2 className="text-2xl font-bold mb-2">Task Dashboard</h2>
+                <p className="text-gray-600">No tasks have been delegated yet. Use the form on the left to create and assign a new task.</p>
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-4">
+                <h2 className="text-2xl font-bold mb-4 text-gray-800">Delegated Tasks</h2>
+                {tasks.map(task => (
+                    <TaskCard key={task.id} task={task} />
+                ))}
+            </div>
+          );
+        }
+        
+        // --- From components/TaskForm.tsx ---
+        function TaskForm({ team, addTask, apiKey }) {
+          const [title, setTitle] = useState('');
+          const [description, setDescription] = useState('');
+          const [assigneeId, setAssigneeId] = useState('');
+          const [isLoading, setIsLoading] = useState(false);
+          const [error, setError] = useState(null);
+
+          const handleSubmit = async (e) => {
+            e.preventDefault();
+            if (!title || !description || !assigneeId) {
+              setError('All fields are required.');
+              return;
+            }
+
+            const assignee = team.find(member => member.id === parseInt(assigneeId, 10));
+            if (!assignee) {
+              setError('Invalid assignee selected.');
+              return;
+            }
+
+            setIsLoading(true);
+            setError(null);
+
+            try {
+              const notification = await generateNotification(
+                title,
+                description,
+                assignee.name,
+                PROJECT_MANAGER.name,
+                apiKey
+              );
+
+              const newTask = {
+                id: new Date().toISOString(),
+                title,
+                description,
+                assignee,
+                delegator: PROJECT_MANAGER,
+                notification,
+              };
+
+              addTask(newTask);
+              
+              setTitle('');
+              setDescription('');
+              setAssigneeId('');
+
+            } catch (err) {
+              setError(err.message || 'Failed to generate notifications. Please check the API key and your connection.');
+            } finally {
+              setIsLoading(false);
+            }
+          };
+
+          return (
+            <div className="bg-white p-6 rounded-lg shadow-md">
+              <h2 className="text-2xl font-bold mb-4">Delegate a New Task</h2>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label htmlFor="title" className="block text-sm font-medium text-gray-700">Task Title</label>
+                  <input
+                    type="text"
+                    id="title"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="e.g., Design new homepage"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="description" className="block text-sm font-medium text-gray-700">Description</label>
+                  <textarea
+                    id="description"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    rows={4}
+                    className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                    placeholder="Add a detailed description of the task..."
+                  />
+                </div>
+                <div>
+                  <label htmlFor="assignee" className="block text-sm font-medium text-gray-700">Assign To</label>
+                  <select
+                    id="assignee"
+                    value={assigneeId}
+                    onChange={(e) => setAssigneeId(e.target.value)}
+                    className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm rounded-md"
+                  >
+                    <option value="" disabled>Select a team member</option>
+                    {team.map(member => (
+                      <option key={member.id} value={member.id}>{member.name} - {member.role}</option>
+                    ))}
+                  </select>
+                </div>
+                {error && <p className="text-red-500 text-sm">{error}</p>}
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:bg-indigo-300 disabled:cursor-not-allowed"
+                >
+                  {isLoading ? 'Generating Notifications...' : 'Delegate & Notify'}
+                </button>
+              </form>
+            </div>
+          );
+        }
+        
+        // --- From components/Dashboard.tsx ---
+        function Dashboard({ tasks, team, addTask, apiKey, setApiKey, clearApiKey }) {
+          const [keyInput, setKeyInput] = useState('');
+          const [error, setError] = useState('');
+
+          const handleApiKeySubmit = (e) => {
+            e.preventDefault();
+            if (keyInput.trim()) {
+              setApiKey(keyInput.trim());
+              setError('');
+            } else {
+              setError('API Key cannot be empty.');
+            }
+          };
+
+          if (!apiKey) {
+            return (
+              <div className="max-w-md mx-auto mt-10 bg-white p-8 rounded-lg shadow-md">
+                <h2 className="text-2xl font-bold text-center text-gray-800 mb-4">Enter Gemini API Key</h2>
+                <p className="text-center text-gray-600 mb-6">To use this application, please provide your Google AI Studio API key. It will be stored securely in your browser's session storage and will be removed when you close this tab.</p>
+                <form onSubmit={handleApiKeySubmit}>
+                  <input
+                    type="password"
+                    value={keyInput}
+                    onChange={(e) => setKeyInput(e.target.value)}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    placeholder="Enter your API Key"
+                  />
+                  {error && <p className="text-red-500 text-sm mt-2">{error}</p>}
+                  <button type="submit" className="w-full bg-indigo-600 text-white py-2 px-4 rounded-md hover:bg-indigo-700 transition-colors mt-4">
+                    Save Key
+                  </button>
+                </form>
+              </div>
+            );
+          }
+
+          return (
+            <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-8">
+              <div className="lg:col-span-1">
+                <TaskForm team={team} addTask={addTask} apiKey={apiKey} />
+                <button 
+                  onClick={clearApiKey}
+                  className="w-full mt-4 bg-red-500 text-white py-2 px-4 rounded-md hover:bg-red-600 transition-colors"
+                >
+                  Clear API Key
+                </button>
+              </div>
+              <div className="lg:col-span-2">
+                <TaskList tasks={tasks} />
+              </div>
+            </div>
+          );
+        }
+        
+        // --- From components/TeamManagement.tsx ---
+        function TeamManagement({ team }) {
+          return (
+            <div className="max-w-4xl mx-auto">
+              <h2 className="text-3xl font-bold text-gray-800 mb-6">Our Team</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
+                {team.map(member => (
+                  <div key={member.id} className="bg-white p-6 rounded-lg shadow-md text-center">
+                    <img src={member.avatarUrl} alt={member.name} className="w-24 h-24 rounded-full mx-auto mb-4" />
+                    <h3 className="text-lg font-bold text-gray-900">{member.name}</h3>
+                    <p className="text-sm text-gray-500">{member.email}</p>
+                    <p className="text-indigo-600 mt-1">{member.role}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        }
+
+        // --- NEW Component: CreateUser.tsx ---
+        function CreateUser({ team, addUser }) {
+          const [name, setName] = useState('');
+          const [role, setRole] = useState('');
+          const [email, setEmail] = useState('');
+          const [error, setError] = useState('');
+          const [success, setSuccess] = useState('');
+
+          const handleSubmit = (e) => {
+            e.preventDefault();
+            if(!name || !role || !email) {
+              setError('All fields are required.');
+              setSuccess('');
+              return;
+            }
+            addUser({ name, role, email });
+            setSuccess(`Successfully added ${name} to the team!`);
+            setName('');
+            setRole('');
+            setEmail('');
+            setError('');
+          }
+
+          return (
+             <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div>
+                  <div className="bg-white p-6 rounded-lg shadow-md">
+                    <h2 className="text-2xl font-bold mb-4">Add a New Team Member</h2>
+                    <form onSubmit={handleSubmit} className="space-y-4">
+                      <div>
+                        <label htmlFor="new-name" className="block text-sm font-medium text-gray-700">Full Name</label>
+                        <input type="text" id="new-name" value={name} onChange={e => setName(e.target.value)} className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500" placeholder="e.g., Anjali Mehta" />
+                      </div>
+                       <div>
+                        <label htmlFor="new-role" className="block text-sm font-medium text-gray-700">Role</label>
+                        <input type="text" id="new-role" value={role} onChange={e => setRole(e.target.value)} className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500" placeholder="e.g., Project Manager" />
+                      </div>
+                       <div>
+                        <label htmlFor="new-email" className="block text-sm font-medium text-gray-700">Email Address</label>
+                        <input type="email" id="new-email" value={email} onChange={e => setEmail(e.target.value)} className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500" placeholder="e.g., anjali@example.com" />
+                      </div>
+                      {error && <p className="text-red-500 text-sm">{error}</p>}
+                      {success && <p className="text-green-500 text-sm">{success}</p>}
+                      <button type="submit" className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500">Add Member</button>
+                    </form>
+                  </div>
+                </div>
+                <div>
+                  <h3 className="text-2xl font-bold text-gray-800 mb-4">Current Team</h3>
+                  <div className="bg-white p-4 rounded-lg shadow-md space-y-3">
+                    {team.map(member => (
+                       <div key={member.id} className="flex items-center p-2 rounded-md hover:bg-gray-100">
+                         <img src={member.avatarUrl} alt={member.name} className="w-10 h-10 rounded-full mr-4" />
+                         <div>
+                            <p className="font-bold text-gray-800">{member.name}</p>
+                            <p className="text-sm text-gray-500">{member.role}</p>
+                         </div>
+                       </div>
+                    ))}
+                  </div>
+                </div>
+             </div>
+          );
+        }
+        
+        // --- From components/Header.tsx ---
+        function Header({ currentView, setCurrentView }) {
+          const navClass = (view) => 
+            `cursor-pointer px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+              currentView === view 
+                ? 'bg-indigo-600 text-white' 
+                : 'text-gray-600 hover:bg-gray-200'
+            }`;
+
+          return (
+            <header className="bg-white shadow-sm">
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                <div className="flex justify-between items-center h-16">
+                  <div className="flex items-center space-x-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                    </svg>
+                    <h1 className="text-xl font-bold text-gray-800">Ginza Industires Ltd.</h1>
+                  </div>
+                  <nav className="flex space-x-4">
+                    <a onClick={() => setCurrentView('dashboard')} className={navClass('dashboard')}>
+                      Dashboard
+                    </a>
+                    <a onClick={() => setCurrentView('team')} className={navClass('team')}>
+                      Team
+                    </a>
+                    <a onClick={() => setCurrentView('createUser')} className={navClass('createUser')}>
+                      Create User
+                    </a>
+                  </nav>
+                </div>
+              </div>
+            </header>
+          );
+        }
+
+        // --- From App.tsx ---
+        function App() {
+          const [tasks, setTasks] = useState([]);
+          const [team, setTeam] = useState([]);
+          const [currentView, setCurrentView] = useState('dashboard');
+          const [apiKey, setApiKey] = useState(null);
+
+          // Load API key from session storage and team from local storage on initial render
+          useEffect(() => {
+            const storedKey = sessionStorage.getItem('gemini-api-key');
+            if (storedKey) {
+              setApiKey(storedKey);
+            }
+            
+            const storedTeam = localStorage.getItem('team-members');
+            if(storedTeam) {
+                setTeam(JSON.parse(storedTeam));
+            } else {
+                setTeam(INITIAL_TEAM_MEMBERS);
+            }
+          }, []);
+
+          // Save team to local storage whenever it changes
+          useEffect(() => {
+              if (team.length > 0) {
+                localStorage.setItem('team-members', JSON.stringify(team));
+              }
+          }, [team]);
+
+
+          const handleSetApiKey = (key) => {
+            sessionStorage.setItem('gemini-api-key', key);
+            setApiKey(key);
+          };
+
+          const handleClearApiKey = () => {
+            sessionStorage.removeItem('gemini-api-key');
+            setApiKey(null);
+          }
+
+          const addTask = (task) => {
+            setTasks(prevTasks => [task, ...prevTasks]);
+          };
+
+          const addUser = (newUser) => {
+            setTeam(prevTeam => [
+              ...prevTeam, 
+              { 
+                ...newUser, 
+                id: Date.now(), 
+                avatarUrl: `https://i.pravatar.cc/150?u=${Date.now()}` 
+              }
+            ]);
+          };
+
+          const renderView = () => {
+            switch (currentView) {
+              case 'dashboard':
+                return <Dashboard tasks={tasks} team={team} addTask={addTask} apiKey={apiKey} setApiKey={handleSetApiKey} clearApiKey={handleClearApiKey} />;
+              case 'team':
+                return <TeamManagement team={team} />;
+              case 'createUser':
+                return <CreateUser team={team} addUser={addUser} />;
+              default:
+                return <Dashboard tasks={tasks} team={team} addTask={addTask} apiKey={apiKey} setApiKey={handleSetApiKey} clearApiKey={handleClearApiKey} />;
+            }
+          };
+
+          return (
+            <div className="min-h-screen">
+              <Header currentView={currentView} setCurrentView={setCurrentView} />
+              <main className="p-4 sm:p-6 lg:p-8">
+                {renderView()}
+              </main>
+            </div>
+          );
+        }
+
+        // --- From index.tsx ---
+        const rootElement = document.getElementById('root');
+        if (rootElement) {
+          const root = ReactDOM.createRoot(rootElement);
+          root.render(
+            <React.StrictMode>
+              <App />
+            </React.StrictMode>
+          );
+        }
+    </script>
+</body>
+</html>
